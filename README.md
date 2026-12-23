@@ -15,6 +15,8 @@ Password, PIN, passphrase, BIP-39 mnemonic and key-material generator for the [P
 | WPA key | 76 chars (letters, digits, 14 symbols) | 8–63 | 6.24 bits/char |
 
 - **Entropy shown honestly.** The figure is the base-2 log of how many equally likely values the generator can produce, rounded down to 0.1 bit. Passwords are drawn uniformly and redrawn until they contain every class, so the count is exact (inclusion–exclusion), not a per-character estimate. Strength labels: under 40 bits WEAK, under 64 MODERATE, under 80 GOOD, under 112 STRONG, otherwise EXCELLENT.
+- **What it means.** The length screen draws the entropy on a scale and says how long finding the value takes on average at a trillion guesses a second. That is an assumed, well-equipped attacker with a copy of something fast to check; a slow password hash or a limit on tries makes it far longer. A PIN is only as good as the limit on tries.
+- **Easy to copy.** Passwords, PINs and WPA keys are shown one character at a time in groups of four, with a bar under each capital and a dot under each digit, so `O` and `0` or `l`, `I` and `1` can be told apart. Passphrases and mnemonics are numbered words, never broken across lines.
 - **Unbiased.** Every character, digit and word is picked with rejection sampling (no modulo bias).
 - **Fails closed.** If the TRNG returns an error the app shows "TRNG error: nothing was generated" and displays no value. So is a source that returns the same 32-bit word three times running, whatever the type. That catches an output stuck at one value and nothing subtler. The configure screen also shows the TRNG server's logged health-test error count.
 - **BIP-39** output is checked against the reference test vectors and the vector in xous-core's own `gam` BIP-39 code. The wordlist is checked against the SHA-256 of the published list. Earlier builds took it from xous-core, where one word is wrong ("bao1x" for "cram"): if you saved a phrase containing "bao1x", write "cram" in its place.
@@ -62,7 +64,7 @@ PDDB dictionary `keygen.vault`, one key per saved value named `k.<16 random hex>
 - Randomness comes from the Precursor TRNG server (avalanche and ring-oscillator noise, conditioned in the server). The app checks for IPC errors and shows the server's health-test error count, but it can't judge the quality of the noise. In the hosted build, the emulator or a web demo there is no hardware TRNG: don't use values made there.
 - Secrets are wiped from the app's own buffers on drop where practical (`zeroize`). Copies made by GAM when drawing text, and transient buffers inside `serde_json` and the PDDB, are outside the app's control.
 - The 0.1.0 key `generated` (a JSON array) is not migrated: that version never compiled, so no device has such data.
-- Renode capture not yet run. `capture.py` is written but not executed; verification so far is the hosted build, clippy, lint and the host tests.
+- Not tested on a real device. It was run on Xous in an emulator.
 
 ## Build and test
 

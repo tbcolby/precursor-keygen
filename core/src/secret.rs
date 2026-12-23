@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn debug_is_redacted() {
         let s = Secret::new("hunter2".to_string());
-        let shown = format!("{:?}", s);
+        let shown = format!("{s:?}");
         assert!(!shown.contains("hunter2"), "{}", shown);
         assert!(shown.contains('7'));
     }

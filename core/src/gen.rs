@@ -186,6 +186,32 @@ pub fn strength(tenths: u32) -> &'static str {
     }
 }
 
+/// Guesses a second assumed by [`guess_time`]: a well-equipped attacker holding a copy
+/// of something fast to check.
+const GUESSES_PER_SECOND: f64 = 1e12;
+
+/// How long finding the value takes on average, trying a trillion a second.
+pub fn guess_time(tenths: u32) -> String {
+    let secs = 2f64.powf(tenths as f64 / 10.0 - 1.0) / GUESSES_PER_SECOND;
+    let (day, year) = (86_400.0, 31_557_600.0);
+    let about = |n: f64, unit: &str| {
+        let n = n.round().max(1.0) as u64;
+        format!("about {n} {unit}{}", if n == 1 { "" } else { "s" })
+    };
+    match secs {
+        s if s < 1.0 => "less than a second".into(),
+        s if s < 60.0 => about(s, "second"),
+        s if s < 3600.0 => about(s / 60.0, "minute"),
+        s if s < day => about(s / 3600.0, "hour"),
+        s if s < year => about(s / day, "day"),
+        s if s < 1e4 * year => about(s / year, "year"),
+        s if s < 1e6 * year => format!("about {} thousand years", (s / year / 1e3).round()),
+        s if s < 1e9 * year => format!("about {} million years", (s / year / 1e6).round()),
+        s if s < 1.38e10 * year => format!("about {} billion years", (s / year / 1e9).round()),
+        _ => "longer than the universe has existed".into(),
+    }
+}
+
 /// Generate a value. `len` is clamped into the kind's range. A source that
 /// fails, or repeats one word (see [`NotStuck`]), gives an error and no value.
 pub fn generate<E: Entropy + ?Sized>(e: &mut E, kind: Kind, len: usize) -> Result<Secret, EntropyError> {
@@ -312,30 +338,6 @@ pub fn mnemonic(entropy: &[u8]) -> Option<Secret> {
     Some(Secret::new(out))
 }
 
-/// Mnemonic words numbered in two columns, read down. The order matters, and a
-/// run of words across wrapped lines is easy to copy wrongly.
-pub fn numbered(words: &str) -> Zeroizing<String> {
-    let w: Vec<&str> = words.split(' ').collect();
-    let rows = w.len().div_ceil(2);
-    let mut out = Zeroizing::new(String::with_capacity(rows * 32));
-    for r in 0..rows {
-        if r > 0 {
-            out.push('\n');
-        }
-        for (i, word) in [Some(r), Some(r + rows).filter(|&i| i < w.len())].into_iter().flatten().map(|i| (i, w[i])) {
-            if i >= rows {
-                // Pad the left column, whose longest entry is "12 " and 8 letters.
-                for _ in w[r].len()..12 {
-                    out.push(' ');
-                }
-            }
-            out.push_str(&format!("{:>2} ", i + 1));
-            out.push_str(word);
-        }
-    }
-    out
-}
-
 /// Insert a space every `n` characters, for reading long hex/base64 values aloud.
 pub fn grouped(s: &str, n: usize) -> Zeroizing<String> {
     let mut out = Zeroizing::new(String::with_capacity(s.len() + s.len() / n.max(1)));
@@ -387,7 +389,7 @@ mod tests {
             ("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo vote"),
         ];
         for (ent, want) in cases {
-            assert_eq!(mnemonic(&unhex(ent)).unwrap().expose(), want, "entropy {}", ent);
+            assert_eq!(mnemonic(&unhex(ent)).unwrap().expose(), want, "entropy {ent}");
         }
     }
 
@@ -426,22 +428,6 @@ mod tests {
     }
 
     #[test]
-    fn mnemonic_words_are_numbered_down_two_columns() {
-        assert_eq!(numbered("a bb ccc dddddddd e").as_str(), " 1 a            4 dddddddd\n 2 bb           5 e\n 3 ccc");
-        let mut r = XorShift(3);
-        for len in [12, 15, 18, 21, 24] {
-            let m = generate(&mut r, Kind::Mnemonic, len).unwrap();
-            let shown = numbered(m.expose());
-            assert!(shown.capacity() >= shown.len() && shown.lines().all(|l| l.len() <= 32));
-            // Read back by number, the words are the phrase.
-            let t: Vec<&str> = shown.split_whitespace().collect();
-            let mut pairs: Vec<(usize, &str)> = t.chunks(2).map(|p| (p[0].parse().unwrap(), p[1])).collect();
-            pairs.sort();
-            assert_eq!(pairs.iter().map(|p| p.1).collect::<Vec<_>>().join(" "), m.expose());
-        }
-    }
-
-    #[test]
     fn password_has_every_class_and_right_length() {
         let mut r = XorShift(7);
         for len in [8, 16, 64] {
@@ -450,7 +436,7 @@ mod tests {
                 let b = p.expose().as_bytes();
                 assert_eq!(b.len(), len);
                 for class in CLASSES {
-                    assert!(b.iter().any(|c| class.contains(c)), "{:?}", p);
+                    assert!(b.iter().any(|c| class.contains(c)), "{p:?}");
                 }
             }
         }
@@ -470,7 +456,7 @@ mod tests {
         }
         let expect = 20_000.0 / 88.0;
         for c in counts {
-            assert!((c as f64 - expect).abs() < expect * 0.35, "{:?}", counts);
+            assert!((c as f64 - expect).abs() < expect * 0.35, "{counts:?}");
         }
     }
 
@@ -505,6 +491,22 @@ mod tests {
         assert_eq!(format_bits(1249), "124.9 bits");
         assert_eq!(strength(199), "WEAK");
         assert_eq!(strength(2560), "EXCELLENT");
+        // By hand: 2^39.86 / 10^12 is 1 s; 51.6 bits 1700 s; 70 bits 2^69 / 10^12 = 5.9e8 s
+        // = 18.7 years; 80 bits 19 154 years; 100 bits 2.0e10 years.
+        for (tenths, want) in [
+            (199, "less than a second"),
+            (409, "about 1 second"),
+            (516, "about 28 minutes"),
+            (600, "about 7 days"),
+            (700, "about 19 years"),
+            (800, "about 19 thousand years"),
+            (900, "about 20 million years"),
+            (980, "about 5 billion years"),
+            (1000, "longer than the universe has existed"),
+            (2560, "longer than the universe has existed"),
+        ] {
+            assert_eq!(guess_time(tenths), want, "{tenths}");
+        }
     }
 
     #[test]
@@ -521,7 +523,7 @@ mod tests {
                     Kind::Base64Key => len, // checked by vectors
                     _ => v.len(),
                 };
-                assert_eq!(n, len, "{:?} {}", kind, len);
+                assert_eq!(n, len, "{kind:?} {len}");
                 let next = kind.adjust(len, true);
                 if next == len {
                     break;
@@ -545,8 +547,8 @@ mod tests {
         // Regression for the fail-open RNG: every kind must return Err, never a
         // constant value.
         for kind in Kind::ALL {
-            assert!(generate(&mut Broken, kind, kind.default_length()).is_err(), "{:?}", kind);
-            assert!(generate(&mut FailAfter(XorShift(5), 3), kind, kind.default_length()).is_err(), "{:?}", kind);
+            assert!(generate(&mut Broken, kind, kind.default_length()).is_err(), "{kind:?}");
+            assert!(generate(&mut FailAfter(XorShift(5), 3), kind, kind.default_length()).is_err(), "{kind:?}");
         }
     }
 

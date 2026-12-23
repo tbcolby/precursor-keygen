@@ -2,9 +2,9 @@
 //! made by `keygen_core::Ui`; this file maps keys to it, carries out its
 //! effects, and draws its state.
 
-use gam::menu::Point;
+use gam::menu::{PixelColor, Point};
 use gam::GlyphStyle;
-use keygen_core::gen::{format_bits, grouped, numbered, strength};
+use keygen_core::gen::{format_bits, grouped, guess_time, strength};
 use keygen_core::record::is_record_key;
 use keygen_core::{Effect, Entropy, EntropyError, Input, Kind, Record, Saved, Screen, Ui};
 use precursor_appkit::keys::Key;
@@ -202,25 +202,64 @@ impl App {
         bottom - h
     }
 
-    /// The value as it should be read: hex/base64 in groups of 4, mnemonic
-    /// words numbered.
-    fn display_value(kind: Kind, value: &str) -> Zeroizing<String> {
-        match kind {
-            Kind::HexKey | Kind::Base64Key => grouped(value, 4),
-            Kind::Mnemonic => numbered(value),
-            _ => {
-                let mut s = Zeroizing::new(String::with_capacity(value.len()));
-                s.push_str(value);
-                s
-            }
-        }
-    }
-
     fn draw_value(&self, top: isize, bottom: isize, kind: Kind, value: &str) -> isize {
-        let shown = Self::display_value(kind, value);
+        if matches!(kind, Kind::Password | Kind::WpaKey | Kind::Pin) {
+            return self.draw_letters(top + 6, kind, value);
+        }
+        if matches!(kind, Kind::Passphrase | Kind::Mnemonic) {
+            return self.draw_words(top + 6, kind, value);
+        }
+        let shown = grouped(value, 4);
         let w = self.canvas.size().x;
         let used = self.canvas.text_in(Point::new(MARGIN, top), Point::new(w - MARGIN, bottom), GlyphStyle::Monospace, &shown);
         top + used + 6
+    }
+
+    /// Numbered words, never broken across lines: down the left column, then the right.
+    fn draw_words(&self, top: isize, kind: Kind, value: &str) -> isize {
+        let s = &self.canvas;
+        let step = s.line_height(GlyphStyle::Monospace) + 4;
+        let half = (s.size().x - 2 * MARGIN) / 2;
+        let sep = if kind == Kind::Passphrase { '-' } else { ' ' };
+        let rows = value.split(sep).count().div_ceil(2);
+        for (i, word) in value.split(sep).enumerate() {
+            let p = Point::new(MARGIN + 6 + (i / rows) as isize * half, top + (i % rows) as isize * step);
+            s.text_in(Point::new(p.x, p.y + 2), Point::new(p.x + 24, p.y + step), GlyphStyle::Small, &(i + 1).to_string());
+            s.text_in(Point::new(p.x + 24, p.y), Point::new(p.x + half - 8, p.y + step), GlyphStyle::Monospace, word);
+        }
+        let y = top + rows as isize * step + 4;
+        if kind == Kind::Mnemonic {
+            return y;
+        }
+        y + s.text(y, GlyphStyle::Small, "The passphrase is these words joined by hyphens.") + 6
+    }
+
+    /// One character to a box, for copying by hand: a bar under a capital and a dot
+    /// under a digit, so O and 0, I and l and 1 can be told apart.
+    fn draw_letters(&self, top: isize, kind: Kind, value: &str) -> isize {
+        const STEP: isize = 20;
+        let s = &self.canvas;
+        let h = s.line_height(GlyphStyle::Monospace);
+        // Whole groups of four, with a gap after each.
+        let across = (s.size().x - 2 * MARGIN) / (4 * STEP + 8) * 4;
+        let mut marks = Vec::new();
+        for (i, c) in value.chars().enumerate() {
+            let (col, row) = (i as isize % across, i as isize / across);
+            let p = Point::new(MARGIN + 8 + col * STEP + col / 4 * 8, top + row * (h + 14));
+            s.text_in(p, Point::new(p.x + STEP - 2, p.y + h), GlyphStyle::Monospace, c.encode_utf8(&mut [0; 4]));
+            if kind != Kind::Pin && c.is_ascii_uppercase() {
+                marks.push((Point::new(p.x, p.y + h + 1), Point::new(p.x + 6, p.y + h + 2)));
+            } else if kind != Kind::Pin && c.is_ascii_digit() {
+                marks.push((Point::new(p.x + 2, p.y + h + 1), Point::new(p.x + 4, p.y + h + 3)));
+            }
+        }
+        s.fill_rects(marks, PixelColor::Dark);
+        let rows = (value.chars().count() as isize + across - 1) / across;
+        let y = top + rows * (h + 14);
+        if kind == Kind::Pin {
+            return y;
+        }
+        y + s.text(y, GlyphStyle::Small, "A bar marks a capital, a dot a digit. No spaces.") + 6
     }
 
     pub fn draw(&mut self) {
@@ -255,11 +294,35 @@ impl App {
         y += 6;
         y += self.canvas.text(y, GlyphStyle::Regular, &format!("Length: {} {}", self.ui.length, k.unit()));
         y += self.canvas.text(y, GlyphStyle::Regular, &format!("Entropy: {}", format_bits(t)));
-        y += self.canvas.text(y, GlyphStyle::Regular, &format!("Strength: {}", strength(t)));
-        y += 6;
+        y = self.draw_scale(y + 6, t);
+        y += 8;
+        y = self.canvas.para(y, bottom, GlyphStyle::Regular, &format!("At a trillion guesses a second, finding it takes {}.", guess_time(t)));
+        if k == Kind::Pin {
+            y = self.canvas.para(y + 4, bottom, GlyphStyle::Small, "Use a PIN only where the number of tries is limited, as on a card.");
+        }
+        y += 8;
         if y < bottom {
             self.canvas.text(y, GlyphStyle::Small, &self.health);
         }
+    }
+
+    /// The entropy on a scale to 128 bits, with where each strength begins.
+    fn draw_scale(&self, y: isize, tenths: u32) -> isize {
+        const MARKS: [(u32, &str); 5] = [(0, "weak"), (40, "moderate"), (64, "good"), (80, "strong"), (112, "excellent")];
+        let s = &self.canvas;
+        let small = s.line_height(GlyphStyle::Small);
+        let width = s.size().x - 2 * MARGIN;
+        let x = |bits: u32| MARGIN + width * bits as isize / 128;
+        s.frame(Point::new(MARGIN, y), Point::new(MARGIN + width, y + 15), 1);
+        s.fill(Point::new(MARGIN, y), Point::new(MARGIN + width * tenths.min(1280) as isize / 1280, y + 15), PixelColor::Dark);
+        for (bits, _) in &MARKS[1..] {
+            s.line(Point::new(x(*bits), y + 16), Point::new(x(*bits), y + 21));
+        }
+        let name = strength(tenths);
+        let from = MARKS.iter().rev().find(|(bits, _)| tenths / 10 >= *bits).map_or(0, |m| m.0);
+        let left = x(from).min(MARGIN + width - 74);
+        s.text_in(Point::new(left, y + 23), Point::new(left + 90, y + 23 + small), GlyphStyle::Bold, name);
+        y + 26 + s.line_height(GlyphStyle::Bold)
     }
 
     fn draw_result(&self) {
@@ -275,7 +338,7 @@ impl App {
 
     fn draw_label(&self) {
         let mut y = self.canvas.header("Save to vault");
-        self.footer_and_status("⏎ save · F4 cancel");
+        let bottom = self.footer_and_status("⏎ save · F4 cancel");
         y += self.canvas.text(y, GlyphStyle::Regular, "Label (optional):");
         let mut line = Zeroizing::new(String::with_capacity(self.ui.label.len() + 1));
         line.push_str(&self.ui.label);
@@ -283,9 +346,9 @@ impl App {
         y += self.canvas.text(y, GlyphStyle::Regular, &line);
         y += 6;
         let basis = self.store.target_basis().unwrap_or_else(|| "?".into());
-        y = self.canvas.para(y, self.canvas.size().y, GlyphStyle::Small, &format!("New keys go to basis: {basis}"));
+        y = self.canvas.para(y, bottom, GlyphStyle::Small, &format!("New keys go to basis: {basis}"));
         let note = "The value is stored as it is shown. The PDDB encrypts it, but anyone who can unlock this basis can read it.";
-        self.canvas.para(y, self.canvas.size().y, GlyphStyle::Small, note);
+        self.canvas.para(y, bottom, GlyphStyle::Small, note);
     }
 
     fn draw_saved(&mut self) {

@@ -1,6 +1,6 @@
 [package]
 name = "keygen"
-version = "0.2.0"
+version = "0.3.0"
 authors = ["Tyler Colby"]
 edition = "2021"
 description = "Key Ceremony for Precursor: TRNG-backed passwords, PINs, passphrases, BIP-39 mnemonics and key material"
