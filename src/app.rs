@@ -32,6 +32,10 @@ impl Entropy for TrngSource<'_> {
 }
 
 pub struct App {
+    /// The list of records could not be read (storage was busy): ask again.
+    unlisted: bool,
+    /// Some record could not be read: ask again when the app comes back to the front.
+    unread: bool,
     canvas: Canvas,
     store: Store,
     trng: Trng,
@@ -82,7 +86,7 @@ impl App {
         let health_conn = trng::Trng::new(xns).expect("can't connect to TRNG");
         let health = trng_health(&health_conn);
         let mut app = Self {
-            canvas,
+            unlisted: false, unread: false, canvas,
             store,
             trng,
             health_conn,
@@ -105,6 +109,7 @@ impl App {
     pub fn reload(&mut self) {
         let mut saved = Vec::new();
         let mut unreadable = 0;
+        (self.unlisted, self.unread) = (false, false);
         match self.store.keys() {
             Ok(names) => {
                 for name in names.into_iter().filter(|n| is_record_key(n)) {
@@ -121,6 +126,7 @@ impl App {
                         }
                         Ok(None) => {}
                         Err(e) => {
+                            self.unread = true;
                             log::warn!("couldn't read {}: {:?}", name, e);
                             unreadable += 1;
                         }
@@ -128,8 +134,9 @@ impl App {
                 }
             }
             Err(e) => {
+                self.unlisted = true;
                 log::error!("couldn't list keys: {:?}", e);
-                self.ui.status = "Couldn't read saved keys".into();
+                self.ui.status = "Storage was busy: saved keys not shown. Press a key.".into();
             }
         }
         self.ui.set_saved(saved, unreadable);
@@ -137,6 +144,14 @@ impl App {
     }
 
     pub fn on_key(&mut self, key: Key) -> Action {
+        // Never go on as if nothing were stored.
+        if self.unlisted && !matches!(key, Key::Backspace | Key::F(4)) {
+            self.ui.status.clear();
+            self.reload();
+            if self.unlisted {
+                return Action::Stay;
+            }
+        }
         let effect = self.ui.on_key(to_input(key), &mut TrngSource(&self.trng));
         match effect {
             Effect::None => {}
@@ -185,6 +200,10 @@ impl App {
 
     pub fn on_foreground(&mut self) {
         self.canvas.refresh_size();
+        if self.unlisted || self.unread {
+            self.ui.status.clear();
+            self.reload();
+        }
         self.health = trng_health(&self.health_conn);
         self.draw();
     }

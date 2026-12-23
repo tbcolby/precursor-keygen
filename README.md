@@ -64,6 +64,7 @@ PDDB dictionary `keygen.vault`, one key per saved value named `k.<16 random hex>
 - Randomness comes from the Precursor TRNG server (avalanche and ring-oscillator noise, conditioned in the server). The app checks for IPC errors and shows the server's health-test error count, but it can't judge the quality of the noise. In the hosted build, the emulator or a web demo there is no hardware TRNG: don't use values made there.
 - Secrets are wiped from the app's own buffers on drop where practical (`zeroize`). Copies made by GAM when drawing text, and transient buffers inside `serde_json` and the PDDB, are outside the app's control.
 - The 0.1.0 key `generated` (a JSON array) is not migrated: that version never compiled, so no device has such data.
+- **Busy storage.** If the saved keys can't be listed (the PDDB refuses while another app is using it), the app says so and tries again at the next key and when it comes back to the front, instead of showing an empty vault.
 - Not tested on a real device. It was run on Xous in an emulator.
 
 ## Build and test
