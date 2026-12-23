@@ -251,6 +251,13 @@ impl Ui {
                         return Effect::None;
                     }
                 };
+                if self.saved.iter().any(|s| s.key == key) {
+                    // 64 random bits don't repeat; a stuck source does, and
+                    // writing would replace the other key.
+                    self.status = "TRNG error: not saved".into();
+                    self.screen = Screen::Result;
+                    return Effect::None;
+                }
                 let seq = self.saved.iter().map(|s| s.record.seq).max().map_or(1, |m| m + 1);
                 let record = Record {
                     version: RECORD_VERSION,
@@ -425,6 +432,18 @@ mod tests {
         // Regenerating allows saving the new value.
         press(&mut ui, &[Input::Char('r'), Input::Char('s')]);
         assert_eq!(ui.screen, Screen::Label);
+    }
+
+    #[test]
+    fn a_new_key_never_replaces_another() {
+        let mut ui = Ui::new();
+        to_result(&mut ui);
+        let Effect::Save(k, r) = press(&mut ui, &[Input::Char('s'), Input::Enter]) else { panic!() };
+        ui.on_saved(k, r, None);
+        press(&mut ui, &[Input::Char('r')]);
+        // Same seed, same storage name.
+        assert!(matches!(press(&mut ui, &[Input::Char('s'), Input::Enter]), Effect::None));
+        assert_eq!((ui.saved.len(), ui.status.as_str()), (1, "TRNG error: not saved"));
     }
 
     #[test]

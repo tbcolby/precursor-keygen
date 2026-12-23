@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::entropy::{fill, pick, Entropy, EntropyError};
+use crate::entropy::{fill, pick, Entropy, EntropyError, NotStuck};
 use crate::secret::Secret;
 use crate::wordlist::WORDS;
 
@@ -186,8 +186,10 @@ pub fn strength(tenths: u32) -> &'static str {
     }
 }
 
-/// Generate a value. `len` is clamped into the kind's range.
+/// Generate a value. `len` is clamped into the kind's range. A source that
+/// fails, or repeats one word (see [`NotStuck`]), gives an error and no value.
 pub fn generate<E: Entropy + ?Sized>(e: &mut E, kind: Kind, len: usize) -> Result<Secret, EntropyError> {
+    let e = &mut NotStuck::new(e);
     let len = kind.clamp(len);
     match kind {
         Kind::Password => password(e, len),
@@ -310,6 +312,30 @@ pub fn mnemonic(entropy: &[u8]) -> Option<Secret> {
     Some(Secret::new(out))
 }
 
+/// Mnemonic words numbered in two columns, read down. The order matters, and a
+/// run of words across wrapped lines is easy to copy wrongly.
+pub fn numbered(words: &str) -> Zeroizing<String> {
+    let w: Vec<&str> = words.split(' ').collect();
+    let rows = w.len().div_ceil(2);
+    let mut out = Zeroizing::new(String::with_capacity(rows * 32));
+    for r in 0..rows {
+        if r > 0 {
+            out.push('\n');
+        }
+        for (i, word) in [Some(r), Some(r + rows).filter(|&i| i < w.len())].into_iter().flatten().map(|i| (i, w[i])) {
+            if i >= rows {
+                // Pad the left column, whose longest entry is "12 " and 8 letters.
+                for _ in w[r].len()..12 {
+                    out.push(' ');
+                }
+            }
+            out.push_str(&format!("{:>2} ", i + 1));
+            out.push_str(word);
+        }
+    }
+    out
+}
+
 /// Insert a space every `n` characters, for reading long hex/base64 values aloud.
 pub fn grouped(s: &str, n: usize) -> Zeroizing<String> {
     let mut out = Zeroizing::new(String::with_capacity(s.len() + s.len() / n.max(1)));
@@ -338,6 +364,12 @@ mod tests {
         assert_eq!(w.len(), 2048);
         assert_eq!(WORDS[0], "abandon");
         assert_eq!(WORDS[2047], "zoo");
+        // Regression: word 402 was "bao1x", copied from xous-core. No wallet
+        // accepts it, and 1 in 86 24-word phrases contained it.
+        assert_eq!(WORDS[401], "cram");
+        // SHA-256 of english.txt in the BIP-39 repository, one word per line.
+        let file = Sha256::digest((WORDS.join("\n") + "\n").as_bytes());
+        assert_eq!(hex(&file).expose(), "2F5EED53A4727B4BF8880D8F3F199EFC90E58503646D9FF8EFF3A2ED3B24DBDA");
     }
 
     #[test]
@@ -391,6 +423,22 @@ mod tests {
     #[test]
     fn grouping() {
         assert_eq!(grouped("ABCDEFGHIJ", 4).as_str(), "ABCD EFGH IJ");
+    }
+
+    #[test]
+    fn mnemonic_words_are_numbered_down_two_columns() {
+        assert_eq!(numbered("a bb ccc dddddddd e").as_str(), " 1 a            4 dddddddd\n 2 bb           5 e\n 3 ccc");
+        let mut r = XorShift(3);
+        for len in [12, 15, 18, 21, 24] {
+            let m = generate(&mut r, Kind::Mnemonic, len).unwrap();
+            let shown = numbered(m.expose());
+            assert!(shown.capacity() >= shown.len() && shown.lines().all(|l| l.len() <= 32));
+            // Read back by number, the words are the phrase.
+            let t: Vec<&str> = shown.split_whitespace().collect();
+            let mut pairs: Vec<(usize, &str)> = t.chunks(2).map(|p| (p[0].parse().unwrap(), p[1])).collect();
+            pairs.sort();
+            assert_eq!(pairs.iter().map(|p| p.1).collect::<Vec<_>>().join(" "), m.expose());
+        }
     }
 
     #[test]
@@ -503,10 +551,16 @@ mod tests {
     }
 
     #[test]
-    fn stuck_trng_password_fails_instead_of_looping() {
-        // A constant word produces the same char everywhere: no password can
-        // ever contain all four classes. Must terminate with an error.
-        assert!(generate(&mut Stuck(0x8000_0000), Kind::Password, 16).is_err());
+    fn a_stuck_trng_generates_nothing() {
+        // Regression: only passwords noticed. A source stuck at 0 gave the PIN
+        // 000000 and the phrase "abandon abandon ... art", rated 256 bits.
+        for word in [0, 1, 0x8000_0000, u32::MAX] {
+            for kind in Kind::ALL {
+                assert!(generate(&mut Stuck(word), kind, kind.default_length()).is_err(), "{kind:?} {word:x}");
+            }
+        }
+        // Twice running is not suspicious.
+        assert!(generate(&mut Seq(vec![7, 7, 9, 7], 0), Kind::HexKey, 16).is_ok());
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! BIP-39 English wordlist (2048 words), copied from xous-core
-//! `services/gam/src/bip39/en.rs`. The list is defined by BIP-39.
+//! `services/gam/src/bip39/en.rs`. The list is defined by BIP-39. One word is
+//! corrected: upstream has "bao1x" where BIP-39 has "cram" (it looks like a
+//! rename of "cram" that went too far). A test checks the list's SHA-256.
 
 pub static WORDS: [&str; 2048] = [
     "abandon", "ability", "able", "about", "above", "absent", "absorb", "abstract", "absurd", "abuse",
@@ -39,7 +41,7 @@ pub static WORDS: [&str; 2048] = [
     "column", "combine", "come", "comfort", "comic", "common", "company", "concert", "conduct", "confirm",
     "congress", "connect", "consider", "control", "convince", "cook", "cool", "copper", "copy", "coral",
     "core", "corn", "correct", "cost", "cotton", "couch", "country", "couple", "course", "cousin", "cover",
-    "coyote", "crack", "cradle", "craft", "bao1x", "crane", "crash", "crater", "crawl", "crazy", "cream",
+    "coyote", "crack", "cradle", "craft", "cram", "crane", "crash", "crater", "crawl", "crazy", "cream",
     "credit", "creek", "crew", "cricket", "crime", "crisp", "critic", "crop", "cross", "crouch", "crowd",
     "crucial", "cruel", "cruise", "crumble", "crunch", "crush", "cry", "crystal", "cube", "culture", "cup",
     "cupboard", "curious", "current", "curtain", "curve", "cushion", "custom", "cute", "cycle", "dad",

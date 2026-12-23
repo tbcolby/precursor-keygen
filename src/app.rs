@@ -4,7 +4,7 @@
 
 use gam::menu::Point;
 use gam::GlyphStyle;
-use keygen_core::gen::{format_bits, grouped, strength};
+use keygen_core::gen::{format_bits, grouped, numbered, strength};
 use keygen_core::record::is_record_key;
 use keygen_core::{Effect, Entropy, EntropyError, Input, Kind, Record, Saved, Screen, Ui};
 use precursor_appkit::keys::Key;
@@ -207,16 +207,7 @@ impl App {
     fn display_value(kind: Kind, value: &str) -> Zeroizing<String> {
         match kind {
             Kind::HexKey | Kind::Base64Key => grouped(value, 4),
-            Kind::Mnemonic => {
-                let mut s = Zeroizing::new(String::with_capacity(value.len() + 72));
-                for (i, w) in value.split(' ').enumerate() {
-                    if i > 0 {
-                        s.push_str("  ");
-                    }
-                    s.push_str(&format!("{}.{}", i + 1, w));
-                }
-                s
-            }
+            Kind::Mnemonic => numbered(value),
             _ => {
                 let mut s = Zeroizing::new(String::with_capacity(value.len()));
                 s.push_str(value);
@@ -248,7 +239,7 @@ impl App {
 
     fn draw_types(&mut self) {
         let top = self.canvas.header("Key Ceremony");
-        let bottom = self.footer_and_status("↑↓ move · ⏎ select · S saved · ⌫ quit");
+        let bottom = self.footer_and_status("↑↓ move · ⏎ select · S saved · Backspace quit");
         let labels: Vec<&str> = Kind::ALL.iter().map(|k| k.label()).collect();
         self.types_list.selected = self.ui.type_cursor;
         self.types_list.clamp(labels.len(), self.visible_rows);
@@ -258,7 +249,7 @@ impl App {
     fn draw_configure(&self) {
         let k = self.ui.kind;
         let mut y = self.canvas.header(k.label());
-        let bottom = self.footer_and_status("←→ length · ⏎ generate · ⌫ back");
+        let bottom = self.footer_and_status("←→ length · ⏎ generate · Backspace back");
         let t = self.ui.entropy_tenths();
         y += self.canvas.text(y, GlyphStyle::Small, k.description());
         y += 6;
@@ -274,7 +265,7 @@ impl App {
     fn draw_result(&self) {
         let k = self.ui.kind;
         let top = self.canvas.header(&format!("{} · {} {}", k.label(), self.ui.length, k.unit()));
-        let bottom = self.footer_and_status("R new · S save · ⌫ back");
+        let bottom = self.footer_and_status("R new · S save · Backspace back");
         let Some(v) = self.ui.current.as_ref() else { return };
         let t = self.ui.entropy_tenths();
         let mut y = self.draw_value(top, bottom - 60, k, v.expose());
@@ -286,18 +277,21 @@ impl App {
         let mut y = self.canvas.header("Save to vault");
         self.footer_and_status("⏎ save · F4 cancel");
         y += self.canvas.text(y, GlyphStyle::Regular, "Label (optional):");
-        let mut line = Zeroizing::new(self.ui.label.clone());
+        let mut line = Zeroizing::new(String::with_capacity(self.ui.label.len() + 1));
+        line.push_str(&self.ui.label);
         line.push('_');
         y += self.canvas.text(y, GlyphStyle::Regular, &line);
         y += 6;
         let basis = self.store.target_basis().unwrap_or_else(|| "?".into());
-        self.canvas.text(y, GlyphStyle::Small, &format!("New keys go to basis: {basis}"));
+        y = self.canvas.para(y, self.canvas.size().y, GlyphStyle::Small, &format!("New keys go to basis: {basis}"));
+        let note = "The value is stored as it is shown. The PDDB encrypts it, but anyone who can unlock this basis can read it.";
+        self.canvas.para(y, self.canvas.size().y, GlyphStyle::Small, note);
     }
 
     fn draw_saved(&mut self) {
         let n = self.ui.saved.len();
         let top = self.canvas.header(&format!("Saved keys ({n})"));
-        let mut bottom = self.footer_and_status("⏎ view · D delete · ⌫ back");
+        let mut bottom = self.footer_and_status("⏎ view · D delete · Backspace back");
         if self.ui.unreadable > 0 {
             let h = self.canvas.line_height(GlyphStyle::Small);
             self.canvas.text(bottom - h, GlyphStyle::Small, &format!("{} unreadable record(s) left untouched", self.ui.unreadable));
@@ -322,7 +316,7 @@ impl App {
         let Some(s) = self.ui.selected() else { return };
         let r = &s.record;
         let mut y = self.canvas.header(&r.title());
-        let bottom = self.footer_and_status("D delete · ⌫ back");
+        let bottom = self.footer_and_status("D delete · Backspace back");
         y += self.canvas.text(
             y,
             GlyphStyle::Small,
